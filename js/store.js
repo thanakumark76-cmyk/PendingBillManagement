@@ -1,0 +1,219 @@
+(function () {
+const STORE_KEY = 'pendingBillApp.v1';
+const STATUS_LABELS = {
+  PENDING: 'Pending',
+  READY_FOR_DELIVERY: 'Ready for Delivery',
+  DELIVERED_WAITING_CONFIRMATION: 'Waiting for Manager Confirmation',
+  DELIVERY_REJECTED: 'Delivery Rejected',
+  COMPLETED: 'Completed'
+};
+
+const seed = {
+  accounts: [
+    { id: 'u-admin', fullName: 'System Administrator', username: 'admin', phone: '', role: 'admin', isActive: true, password: 'Admin@123', companyId: null }
+  ],
+  companies: [],
+  invoices: [],
+  deliveryUpdates: [],
+  activityLogs: []
+};
+
+function clone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+async function hashPassword(password, salt) {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error('Secure password hashing is unavailable in this Chrome context. Open this folder through VS Code Live Server or a local web server.');
+  }
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({
+    name: 'PBKDF2',
+    salt: encoder.encode(salt),
+    iterations: 100000,
+    hash: 'SHA-256'
+  }, key, 256);
+  return Array.from(new Uint8Array(bits)).map(byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function initStore() {
+  let saved;
+  try {
+    saved = localStorage.getItem(STORE_KEY);
+  } catch {
+    throw new Error('Chrome blocked local storage. Allow site data for this page, then reload.');
+  }
+  let data;
+  try {
+    data = JSON.parse(saved || 'null');
+  } catch {
+    throw new Error('Saved app data is damaged. Use “Reset local app data” to start fresh; this will erase saved companies and invoices.');
+  }
+  if (!data) {
+    data = clone(seed);
+    for (const account of data.accounts) {
+      account.salt = makeId();
+      account.passwordHash = await hashPassword(account.password, account.salt);
+      delete account.password;
+    }
+    try {
+      saveStore(data);
+    } catch {
+      throw new Error('Chrome could not save app data. Check that site storage is enabled and reload.');
+    }
+  } else if (!Array.isArray(data.accounts) || !Array.isArray(data.companies) || !Array.isArray(data.invoices)) {
+    throw new Error('Saved app data has an invalid format. Use “Reset local app data” to start fresh; this erases saved records.');
+  }
+  return data;
+}
+
+function getStore() {
+  return JSON.parse(localStorage.getItem(STORE_KEY) || 'null') || clone(seed);
+}
+
+function saveStore(data) {
+  localStorage.setItem(STORE_KEY, JSON.stringify(data));
+}
+
+async function authenticate(username, password) {
+  const data = getStore();
+  const account = data.accounts.find(item =>
+    item.username.toLowerCase() === username.trim().toLowerCase()
+  );
+  if (!account) throw new Error('No account has that username. Check the spelling or use the initial username: admin.');
+  if (!account.isActive) throw new Error('This account is inactive. Ask the administrator to reactivate it.');
+  if (!account.salt || !account.passwordHash) {
+    throw new Error('This account is missing saved password information. Reset local app data to restore the initial admin account.');
+  }
+  const hash = await hashPassword(password, account.salt);
+  if (hash !== account.passwordHash) throw new Error('Incorrect password. Use Show to check what you entered.');
+  return account;
+}
+
+async function changePassword(accountId, password) {
+  const data = getStore();
+  const account = data.accounts.find(item => item.id === accountId);
+  if (!account) throw new Error('Account not found.');
+  account.salt = makeId();
+  account.passwordHash = await hashPassword(password, account.salt);
+  saveStore(data);
+}
+
+function setSession(account) {
+  sessionStorage.setItem('pendingBillSession', account.id);
+}
+
+function getSession() {
+  const id = sessionStorage.getItem('pendingBillSession');
+  return getStore().accounts.find(account => account.id === id && account.isActive) || null;
+}
+
+function clearSession() {
+  sessionStorage.removeItem('pendingBillSession');
+}
+
+function uid(prefix) {
+  return `${prefix}-${makeId()}`;
+}
+
+function makeId() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  if (globalThis.crypto?.getRandomValues) {
+    return Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)))
+      .map(value => value.toString(16).padStart(2, '0')).join('');
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function resetStore() {
+  try {
+    localStorage.removeItem(STORE_KEY);
+    sessionStorage.removeItem('pendingBillSession');
+  } catch {
+    throw new Error('Chrome could not clear local app data. Check browser storage permissions.');
+  }
+}
+
+function logActivity(data, accountId, action, recordId = null, details = {}) {
+  data.activityLogs.unshift({
+    id: uid('activity'),
+    userId: accountId,
+    action,
+    recordId,
+    details,
+    createdAt: new Date().toISOString()
+  });
+}
+
+function formatCurrency(value) {
+  return `Rs. ${Number(value || 0).toLocaleString('en-LK', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  })}`;
+}
+
+function formatDate(value) {
+  if (!value) return '-';
+  return new Intl.DateTimeFormat('en-LK', { dateStyle: 'medium' }).format(new Date(value));
+}
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, char => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;'
+  })[char]);
+}
+
+function exportJson(filename, data) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+function exportCsv(filename, rows) {
+  if (!rows.length) return;
+  const keys = Object.keys(rows[0]);
+  const csv = [keys.join(','), ...rows.map(row =>
+    keys.map(key => `"${String(row[key] ?? '').replaceAll('"', '""')}"`).join(',')
+  )].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+function printHtml(title, html) {
+  const win = window.open('', '_blank');
+  win.document.write(`<html><head><title>${escapeHtml(title)}</title><style>body{font-family:Arial;padding:20px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #ccc;padding:8px;text-align:left}</style></head><body><h1>${escapeHtml(title)}</h1>${html}</body></html>`);
+  win.document.close();
+  win.print();
+}
+
+window.PendingBillStore = {
+  STATUS_LABELS,
+  initStore,
+  resetStore,
+  getStore,
+  saveStore,
+  authenticate,
+  changePassword,
+  setSession,
+  getSession,
+  clearSession,
+  uid,
+  logActivity,
+  formatCurrency,
+  formatDate,
+  escapeHtml,
+  exportJson,
+  exportCsv,
+  printHtml
+};
+})();

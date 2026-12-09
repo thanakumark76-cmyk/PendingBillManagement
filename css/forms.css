@@ -1,0 +1,2 @@
+.select-action{border:0;background:transparent;color:var(--blue);font-weight:800;padding:4px}.detail-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.detail-grid div{background:#f8fafc;border-radius:8px;padding:12px}.detail-grid small{display:block;color:var(--muted);margin-bottom:4px}.detail-grid strong{font-size:14px}
+@media(max-width:430px){.detail-grid{grid-template-columns:1fr}}

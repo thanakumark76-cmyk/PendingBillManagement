@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Login | Pending Bill Management</title>
+  <link rel="stylesheet" href="./css/style.css"><link rel="stylesheet" href="./css/responsive.css">
+</head>
+<body class="login-page">
+  <main class="login-card">
+    <div class="brand-mark">PB</div>
+    <h1>Welcome back</h1>
+    <p>Sign in to your distribution workspace.</p>
+    <div id="loginError" class="error-box" role="alert" aria-live="polite"></div>
+    <form id="loginForm">
+      <div class="field"><label for="username">Username</label><input id="username" autocomplete="username" required></div>
+      <div class="field">
+        <label for="password">Password</label>
+        <div class="password-control">
+          <input id="password" type="password" autocomplete="current-password" required>
+          <button id="togglePassword" class="password-toggle" type="button" aria-pressed="false">Show</button>
+        </div>
+      </div>
+      <button id="loginButton" class="btn btn-primary btn-block" type="submit">Sign in</button>
+    </form>
+    <p class="login-hint">First login: <strong>admin</strong> / <strong>Admin@123</strong></p>
+    <button id="resetApp" class="reset-app" type="button">Reset local app data</button>
+  </main>
+  <script defer src="./js/store.js"></script>
+  <script defer src="./js/login.js"></script>
+</body>
+</html>
