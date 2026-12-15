@@ -1,5 +1,14 @@
 (function () {
-const STORE_KEY = 'pendingBillApp.v1';
+const FIREBASE_CONFIG = {
+  apiKey: 'AIzaSyDSbuPg7JNPOAS28RoZLXOoW0zeKY7cxHg',
+  authDomain: 'peddingbill.firebaseapp.com',
+  projectId: 'peddingbill',
+  storageBucket: 'peddingbill.firebasestorage.app',
+  messagingSenderId: '283334585528',
+  appId: '1:283334585528:web:5e93215ca9be546cfb984d',
+  measurementId: 'G-2PK05XZ3VF'
+};
+const FIRESTORE_DOCUMENT = ['pendingBillApp', 'data'];
 const STATUS_LABELS = {
   PENDING: 'Pending',
   READY_FOR_DELIVERY: 'Ready for Delivery',
@@ -17,6 +26,9 @@ const seed = {
   deliveryUpdates: [],
   activityLogs: []
 };
+
+let cachedData = null;
+let firebasePromise = null;
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
@@ -38,42 +50,46 @@ async function hashPassword(password, salt) {
 }
 
 async function initStore() {
-  let saved;
+  const { db, firestore } = await getFirebase();
+  const ref = firestore.doc(db, ...FIRESTORE_DOCUMENT);
+  let snapshot;
   try {
-    saved = localStorage.getItem(STORE_KEY);
-  } catch {
-    throw new Error('Chrome blocked local storage. Allow site data for this page, then reload.');
+    snapshot = await firestore.getDoc(ref);
+  } catch (error) {
+    throw new Error(`Could not load the shared database: ${error.message}`);
   }
+
   let data;
-  try {
-    data = JSON.parse(saved || 'null');
-  } catch {
-    throw new Error('Saved app data is damaged. Use “Reset local app data” to start fresh; this will erase saved companies and invoices.');
-  }
-  if (!data) {
-    data = clone(seed);
-    for (const account of data.accounts) {
-      account.salt = makeId();
-      account.passwordHash = await hashPassword(account.password, account.salt);
-      delete account.password;
-    }
+  if (!snapshot.exists()) {
+    data = await createSeed();
     try {
-      saveStore(data);
-    } catch {
-      throw new Error('Chrome could not save app data. Check that site storage is enabled and reload.');
+      await firestore.setDoc(ref, { data });
+    } catch (error) {
+      throw new Error(`Could not create the shared database: ${error.message}`);
     }
-  } else if (!Array.isArray(data.accounts) || !Array.isArray(data.companies) || !Array.isArray(data.invoices)) {
-    throw new Error('Saved app data has an invalid format. Use “Reset local app data” to start fresh; this erases saved records.');
+  } else {
+    data = snapshot.data()?.data;
   }
-  return data;
+
+  validateData(data);
+  cachedData = clone(data);
+  return clone(cachedData);
 }
 
 function getStore() {
-  return JSON.parse(localStorage.getItem(STORE_KEY) || 'null') || clone(seed);
+  return clone(cachedData || seed);
 }
 
-function saveStore(data) {
-  localStorage.setItem(STORE_KEY, JSON.stringify(data));
+async function saveStore(data) {
+  validateData(data);
+  const { db, firestore } = await getFirebase();
+  const ref = firestore.doc(db, ...FIRESTORE_DOCUMENT);
+  try {
+    await firestore.setDoc(ref, { data: clone(data) });
+  } catch (error) {
+    throw new Error(`Could not save to the shared database: ${error.message}`);
+  }
+  cachedData = clone(data);
 }
 
 async function authenticate(username, password) {
@@ -84,7 +100,7 @@ async function authenticate(username, password) {
   if (!account) throw new Error('No account has that username. Check the spelling or use the initial username: admin.');
   if (!account.isActive) throw new Error('This account is inactive. Ask the administrator to reactivate it.');
   if (!account.salt || !account.passwordHash) {
-    throw new Error('This account is missing saved password information. Reset local app data to restore the initial admin account.');
+    throw new Error('This account is missing saved password information. Reset the shared app data to restore the initial admin account.');
   }
   const hash = await hashPassword(password, account.salt);
   if (hash !== account.passwordHash) throw new Error('Incorrect password. Use Show to check what you entered.');
@@ -97,7 +113,7 @@ async function changePassword(accountId, password) {
   if (!account) throw new Error('Account not found.');
   account.salt = makeId();
   account.passwordHash = await hashPassword(password, account.salt);
-  saveStore(data);
+  await saveStore(data);
 }
 
 function setSession(account) {
@@ -126,12 +142,58 @@ function makeId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-function resetStore() {
+async function resetStore() {
+  const data = await createSeed();
+  const { db, firestore } = await getFirebase();
+  const ref = firestore.doc(db, ...FIRESTORE_DOCUMENT);
   try {
-    localStorage.removeItem(STORE_KEY);
     sessionStorage.removeItem('pendingBillSession');
-  } catch {
-    throw new Error('Chrome could not clear local app data. Check browser storage permissions.');
+    await firestore.setDoc(ref, { data });
+    cachedData = clone(data);
+  } catch (error) {
+    throw new Error(`Could not reset the shared database: ${error.message}`);
+  }
+}
+
+async function getFirebase() {
+  if (!firebasePromise) {
+    firebasePromise = (async () => {
+      const [appModule, firestoreModule, authModule] = await Promise.all([
+        import('https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js'),
+        import('https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js'),
+        import('https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js')
+      ]);
+      const app = appModule.getApps().length
+        ? appModule.getApp()
+        : appModule.initializeApp(FIREBASE_CONFIG);
+      const auth = authModule.getAuth(app);
+      if (!auth.currentUser) {
+        await authModule.signInAnonymously(auth);
+      }
+      return {
+        db: firestoreModule.getFirestore(app),
+        firestore: firestoreModule
+      };
+    })();
+  }
+  return firebasePromise;
+}
+
+async function createSeed() {
+  const data = clone(seed);
+  for (const account of data.accounts) {
+    account.salt = makeId();
+    account.passwordHash = await hashPassword(account.password, account.salt);
+    delete account.password;
+  }
+  return data;
+}
+
+function validateData(data) {
+  if (!data || !Array.isArray(data.accounts) || !Array.isArray(data.companies) ||
+      !Array.isArray(data.invoices) || !Array.isArray(data.deliveryUpdates) ||
+      !Array.isArray(data.activityLogs)) {
+    throw new Error('The shared database has an invalid format. Reset the app data to restore the initial account.');
   }
 }
 

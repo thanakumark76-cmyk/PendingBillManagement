@@ -1,12 +1,12 @@
 # Distribution Pending Bill Management System
 
-This is a browser-only HTML, CSS, and JavaScript application. It does not use Supabase, Node.js, PHP, or a database.
+This is a static HTML, CSS, and JavaScript application backed by a shared Firebase Firestore database.
 
 ## Data storage
 
-The application stores accounts, companies, representative allocations, invoices, delivery updates, and activity logs in browser `localStorage`.
+The application stores accounts, companies, representative allocations, invoices, delivery updates, and activity logs in the `pendingBillApp/data` Firestore document.
 
-Data persists after refresh in the same browser and origin. Clearing browser data removes the application records.
+All devices using the same Firebase project read and write the same records.
 
 ## Default login
 
@@ -17,9 +17,7 @@ Change the Admin password after login.
 
 ## Run locally
 
-Open `login.html` directly in Chrome. The JavaScript files are loaded as classic scripts, so ES module restrictions for `file://` pages do not apply.
-
-The app also works from GitHub Pages or any static web server.
+The app works from GitHub Pages or any static web server. Use HTTPS because Firebase Authentication and Firestore require secure browser contexts.
 
 ## GitHub Pages
 
@@ -45,6 +43,12 @@ The application uses relative paths and can run as static frontend-only hosting.
 - JSON backup download and restore
 - Mobile-responsive layout
 
-## Browser limitation
+## Firebase setup
 
-`localStorage` is local to each browser/device and is not synchronized between users. This version is suitable for local or single-browser demonstration and operation, not for simultaneous multi-user database operations.
+1. In Firebase Console, create or open the `peddingbill` project.
+2. Create a Firestore Database in production mode.
+3. In Authentication > Sign-in method, enable **Anonymous**.
+4. Publish the rules in `firestore.rules` to the Firebase project. With Firebase CLI, run `firebase deploy --only firestore:rules --project peddingbill`.
+5. Deploy the project to GitHub Pages.
+
+The Firebase web configuration is stored in `js/store.js`. It is a public browser configuration, not a private server key. Firebase security rules still control database access.

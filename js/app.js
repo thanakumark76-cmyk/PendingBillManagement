@@ -8,6 +8,16 @@ const {
 let account;
 let role;
 
+async function persist(data) {
+  try {
+    await saveStore(data);
+    return true;
+  } catch (error) {
+    showToast(error.message || 'Could not save to the shared database.', 'error');
+    return false;
+  }
+}
+
 initStore().then(() => {
   account = getSession();
   if (!account) {
@@ -273,7 +283,7 @@ function openCompanyModal(id=null) {
     <div class="field"><label>Status</label><select name="isActive"><option value="true" ${company.isActive?'selected':''}>Active</option><option value="false" ${!company.isActive?'selected':''}>Inactive</option></select></div>
   </form>`,`<button id="cancelCompany" class="btn btn-secondary">Cancel</button><button id="saveCompany" class="btn btn-primary">Save Company</button>`);
   backdrop.querySelector('#cancelCompany').onclick=()=>backdrop.remove();
-  backdrop.querySelector('#saveCompany').onclick=()=>{
+  backdrop.querySelector('#saveCompany').onclick=async()=>{
     const form=backdrop.querySelector('#companyForm');
     if(!form.reportValidity())return;
     const values=Object.fromEntries(new FormData(form));values.isActive=values.isActive==='true';
@@ -286,7 +296,8 @@ function openCompanyModal(id=null) {
       const record={id:uid('company'),...values};data.companies.push(record);
       logActivity(data,account.id,'Admin created company',record.id,values);
     }
-    saveStore(data);showToast(id?'Company updated.':'Company created.');backdrop.remove();load('companies');
+    if(!await persist(data))return;
+    showToast(id?'Company updated.':'Company created.');backdrop.remove();load('companies');
   };
 }
 
@@ -300,10 +311,12 @@ function userPage() {
 
 function bindUsers() {
   document.getElementById('addUser')?.addEventListener('click',openUserModal);
-  document.querySelectorAll('.toggle-user').forEach(button=>button.addEventListener('click',()=>{
+  document.querySelectorAll('.toggle-user').forEach(button=>button.addEventListener('click',async()=>{
     if(!confirm('Change this account status?'))return;
     const data=getStore();const user=data.accounts.find(item=>item.id===button.dataset.id);user.isActive=!user.isActive;
-    logActivity(data,account.id,'Admin changed account status',user.id,{isActive:user.isActive});saveStore(data);showToast('Account status updated.');load('users');
+    logActivity(data,account.id,'Admin changed account status',user.id,{isActive:user.isActive});
+    if(!await persist(data))return;
+    showToast('Account status updated.');load('users');
   }));
   document.querySelectorAll('.change-rep-company').forEach(button=>button.addEventListener('click',()=>openRepresentativeAllocation(button.dataset.id)));
 }
@@ -334,7 +347,8 @@ async function openUserModal() {
     const passwordHash=Array.from(new Uint8Array(bits)).map(byte=>byte.toString(16).padStart(2,'0')).join('');
     const user={id:uid('user'),fullName:values.fullName.trim(),username:values.username.trim(),phone:values.phone||'',role:values.role,isActive:true,companyId:values.role==='representative'?values.companyId:null,salt,passwordHash};
     data.accounts.push(user);logActivity(data,account.id,`Admin created ${values.role}`,user.id,{username:user.username,companyId:user.companyId});
-    saveStore(data);showToast('User account created.');backdrop.remove();load('users');
+    if(!await persist(data))return;
+    showToast('User account created.');backdrop.remove();load('users');
   };
 }
 
@@ -356,9 +370,11 @@ function openRepresentativeAllocation(representativeId) {
   const rep=data.accounts.find(item=>item.id===representativeId);
   const backdrop=modal('Change Representative Company',`<div class="field"><label>Company *</label><select id="representativeCompany">${data.companies.filter(c=>c.isActive).map(c=>`<option value="${c.id}" ${rep.companyId===c.id?'selected':''}>${escapeHtml(c.companyName)}</option>`).join('')}</select></div>`,`<button id="cancelAllocation" class="btn btn-secondary">Cancel</button><button id="saveAllocation" class="btn btn-primary">Save Allocation</button>`);
   backdrop.querySelector('#cancelAllocation').onclick=()=>backdrop.remove();
-  backdrop.querySelector('#saveAllocation').onclick=()=>{
+  backdrop.querySelector('#saveAllocation').onclick=async()=>{
     rep.companyId=backdrop.querySelector('#representativeCompany').value;
-    logActivity(data,account.id,'Admin allocated representative',rep.id,{companyId:rep.companyId});saveStore(data);showToast('Representative company updated.');backdrop.remove();load('representatives');
+    logActivity(data,account.id,'Admin allocated representative',rep.id,{companyId:rep.companyId});
+    if(!await persist(data))return;
+    showToast('Representative company updated.');backdrop.remove();load('representatives');
   };
 }
 
@@ -406,7 +422,7 @@ function bindAddInvoice() {
     document.querySelector('#representativeSelect').innerHTML='<option value="">Select representative</option>'+reps.map(rep=>`<option value="${rep.id}">${escapeHtml(rep.fullName)}</option>`).join('');
   });
   document.querySelector('#clearInvoice').addEventListener('click',()=>document.querySelector('#invoiceForm').reset());
-  document.querySelector('#invoiceForm').addEventListener('submit',event=>{
+  document.querySelector('#invoiceForm').addEventListener('submit',async event=>{
     event.preventDefault();const form=event.currentTarget;if(!form.reportValidity())return;
     const values=Object.fromEntries(new FormData(form));values.billAmount=Number(values.billAmount);
     const data=getStore();
@@ -416,7 +432,8 @@ function bindAddInvoice() {
     if(!rep||!rep.isActive||rep.companyId!==values.companyId){showToast('Representative is not allocated to this company.','error');return}
     const invoice={id:uid('invoice'),companyId:values.companyId,invoiceNumber:values.invoiceNumber.trim(),invoiceDate:values.invoiceDate,representativeId:values.representativeId,billAmount:values.billAmount,description:values.description||'',remarks:values.remarks||'',status:'PENDING',createdBy:account.id,createdAt:new Date().toISOString(),completedAt:null,completedBy:null};
     data.invoices.push(invoice);logActivity(data,account.id,'Manager created invoice',invoice.id,{invoiceNumber:invoice.invoiceNumber,billAmount:invoice.billAmount});
-    saveStore(data);showToast('Invoice saved successfully.');form.reset();
+    if(!await persist(data))return;
+    showToast('Invoice saved successfully.');form.reset();
   });
 }
 
@@ -430,12 +447,14 @@ function editInvoice(id) {
     <div class="field full"><label>Description</label><textarea name="description" rows="3">${escapeHtml(invoice.description||'')}</textarea></div>
   </form>`,`<button id="cancelEdit" class="btn btn-secondary">Cancel</button><button id="saveEdit" class="btn btn-primary">Save Changes</button>`);
   backdrop.querySelector('#cancelEdit').onclick=()=>backdrop.remove();
-  backdrop.querySelector('#saveEdit').onclick=()=>{
+  backdrop.querySelector('#saveEdit').onclick=async()=>{
     const values=Object.fromEntries(new FormData(backdrop.querySelector('#editInvoiceForm')));
     values.billAmount=Number(values.billAmount);
     if(values.billAmount<=0){showToast('Bill amount must be greater than zero.','error');return}
     if(data.invoices.some(i=>i.id!==id&&i.companyId===invoice.companyId&&i.invoiceNumber.toLowerCase()===values.invoiceNumber.trim().toLowerCase())){showToast('Duplicate invoice number.','error');return}
-    Object.assign(invoice,values);logActivity(data,account.id,'Manager edited invoice',invoice.id,values);saveStore(data);showToast('Invoice updated.');backdrop.remove();load(location.hash.slice(1)||'invoices');
+    Object.assign(invoice,values);logActivity(data,account.id,'Manager edited invoice',invoice.id,values);
+    if(!await persist(data))return;
+    showToast('Invoice updated.');backdrop.remove();load(location.hash.slice(1)||'invoices');
   };
 }
 
@@ -467,12 +486,13 @@ function openDeliveryUpdate(id) {
     <div class="field full"><label>Delivery Remarks</label><textarea name="remarks" rows="3"></textarea></div>
   </form>`,`<button id="cancelDelivery" class="btn btn-secondary">Cancel</button><button id="saveDelivery" class="btn btn-primary">Update</button>`);
   backdrop.querySelector('#cancelDelivery').onclick=()=>backdrop.remove();
-  backdrop.querySelector('#saveDelivery').onclick=()=>{
+  backdrop.querySelector('#saveDelivery').onclick=async()=>{
     const values=Object.fromEntries(new FormData(backdrop.querySelector('#deliveryForm')));
     const previous=invoice.status;invoice.status=values.newStatus;invoice.remarks=values.remarks||invoice.remarks;
     data.deliveryUpdates.push({id:uid('update'),invoiceId:id,updatedBy:account.id,previousStatus:previous,newStatus:values.newStatus,remarks:values.remarks||'',deliveryDate:values.deliveryDate||null,createdAt:new Date().toISOString()});
     logActivity(data,account.id,'Storekeeper updated delivery',id,{previousStatus:previous,newStatus:values.newStatus,remarks:values.remarks});
-    saveStore(data);showToast('Delivery status updated.');backdrop.remove();load(location.hash.slice(1)||'pending');
+    if(!await persist(data))return;
+    showToast('Delivery status updated.');backdrop.remove();load(location.hash.slice(1)||'pending');
   };
 }
 
@@ -502,7 +522,7 @@ function openVerification(id) {
   };
 }
 
-function verifyInvoice(id,confirm,remarks) {
+async function verifyInvoice(id,confirm,remarks) {
   const data=getStore();const invoice=data.invoices.find(item=>item.id===id);
   if(invoice.status!== 'DELIVERED_WAITING_CONFIRMATION')return;
   const previous=invoice.status;
@@ -514,7 +534,8 @@ function verifyInvoice(id,confirm,remarks) {
     logActivity(data,account.id,'Manager rejected delivery',id,{remarks});
   }
   data.deliveryUpdates.push({id:uid('update'),invoiceId:id,updatedBy:account.id,previousStatus:previous,newStatus:invoice.status,remarks,deliveryDate:null,createdAt:new Date().toISOString()});
-  saveStore(data);showToast(confirm?'Delivery confirmed.':'Delivery rejected.');load('verification');
+  if(!await persist(data))return;
+  showToast(confirm?'Delivery confirmed.':'Delivery rejected.');load('verification');
 }
 
 function representativeInvoices(history) {
@@ -591,7 +612,7 @@ function logsPage() {
 }
 
 function backupPage() {
-  return `<div class="card"><div class="card-header"><h2>Data Backup</h2></div><div class="card-body"><p>All application data is stored in this browser's localStorage. Export JSON to keep a copy, or restore a previously exported backup.</p><button id="exportBackup" class="btn btn-primary">Download JSON Backup</button> <input id="importBackup" type="file" accept="application/json" style="margin-top:12px"></div></div>`;
+  return `<div class="card"><div class="card-header"><h2>Data Backup</h2></div><div class="card-body"><p>All application data is stored in the shared Firebase database. Export JSON to keep a copy, or restore a previously exported backup.</p><button id="exportBackup" class="btn btn-primary">Download JSON Backup</button> <input id="importBackup" type="file" accept="application/json" style="margin-top:12px"></div></div>`;
 }
 
 function bindBackup() {
@@ -602,8 +623,9 @@ function bindBackup() {
     try{
       const restored=JSON.parse(await file.text());
       if(!Array.isArray(restored.accounts)||!Array.isArray(restored.companies)||!Array.isArray(restored.invoices)){throw new Error('Invalid backup file');}
-      if(!confirm('Replace all current browser data with this backup?'))return;
-      saveStore(restored);showToast('Backup restored. Please login again.');clearSession();location.replace('./login.html');
+      if(!confirm('Replace all shared database data with this backup?'))return;
+      if(!await persist(restored))return;
+      showToast('Backup restored. Please login again.');clearSession();location.replace('./login.html');
     }catch(error){showToast(error.message,'error')}
   });
 }

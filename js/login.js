@@ -43,18 +43,18 @@ initStore().then(() => {
     }
   });
 }).catch(error => {
-  showError(error.message || 'Unable to start the app. Check Chrome storage permissions.', true);
+  showError(error.message || 'Unable to start the app. Check the Firebase connection.', true);
 });
 
 resetButton.addEventListener('click', async () => {
-  const confirmed = window.confirm('This permanently deletes all companies, accounts, invoices, and history saved in this browser. Continue?');
+  const confirmed = window.confirm('This permanently deletes all shared companies, accounts, invoices, and history. Continue?');
   if (!confirmed) return;
   try {
-    resetStore();
+    await resetStore();
     await initStore();
-    showError('Local data reset. Sign in with username admin and password Admin@123.', false);
+    showError('Shared data reset. Sign in with username admin and password Admin@123.', false);
   } catch (error) {
-    showError(error.message || 'Could not reset local app data.', true);
+    showError(error.message || 'Could not reset shared app data.', true);
   }
 });
 })();
